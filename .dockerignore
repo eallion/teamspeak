@@ -1,0 +1,17 @@
+.git
+.github
+.agents
+.claude
+.frontend-craft
+.shots
+assets
+README.md
+compose.yml
+Dockerfile
+.dockerignore
+.gitignore
+.env
+.env.example
+data
+skills-lock.json
+web/config.js

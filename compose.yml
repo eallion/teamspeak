@@ -1,0 +1,38 @@
+services:
+  ts3:
+    image: eallion/teamspeak:latest
+    container_name: teamspeak
+    environment:
+      # 语音 UDP 端口：同时决定容器内 TS3 监听端口与宿主映射（compose 变量插值）。
+      - TS3_PORT=${TS3_PORT:-9987}
+      # 文件传输 TCP 端口。
+      - TS3_FILE_PORT=${TS3_FILE_PORT:-30033}
+      # 页面显示的语音服务器域名/IP。留空时自动使用浏览器当前访问的域名。
+      - TS3_HOST=${TS3_HOST:-}
+      # 页面标题与服务器名称。
+      - "TS3_NAME=${TS3_NAME:-Teamspeak Server}"
+      # 页面公告，留空不显示。
+      - "TS3_NOTICE=${TS3_NOTICE-五湖四海，开一局！}"
+      # ServerQuery 管理员 serveradmin 的密码；设置后每次启动都会设为该值，留空则首次随机生成。
+      - TS3_ADMIN_PASSWORD=${TS3_ADMIN_PASSWORD:-}
+    ports:
+      - "${TS3_PORT:-9987}:${TS3_PORT:-9987}/udp"
+      - "${TS3_FILE_PORT:-30033}:${TS3_FILE_PORT:-30033}/tcp"
+      # ServerQuery 仅绑定宿主机回环地址，供本机管理工具使用；不需要可删除。
+      - "127.0.0.1:10011:10011/tcp"
+      - "127.0.0.1:10022:10022/tcp"
+      # Web 说明页：容器内监听 8080，由宿主机 Caddy/nginx 反代。
+      # 若反代就在本机，可改成 "127.0.0.1:${TS3_WEB_PORT:-9988}:8080"。
+      - "${TS3_WEB_PORT:-9988}:8080/tcp"
+    volumes:
+      # 数据目录直接挂载到宿主机 ./data；容器启动时会自动把属主修正为 ts3（UID 1000）。
+      - ./data:/var/ts3server
+    restart: always
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
