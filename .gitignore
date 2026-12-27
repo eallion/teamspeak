@@ -1,5 +1,29 @@
+# 运行时数据与本地配置
 web/config.js
 .env
+.env.*
+!.env.example
 data/
+
+# 本地工具 / Agent 技能
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.opencode/
+.windsurf/
 .frontend-craft/
 .shots/
+skills-lock.json
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+*.tmp
+*.swp
+*.bak
+*.orig

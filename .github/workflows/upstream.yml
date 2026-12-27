@@ -1,0 +1,134 @@
+# 每周检查 TS3 官方稳定版和 Debian 基础镜像是否有更新；有更新则提交 Dockerfile 并触发 build.yml。
+name: upstream
+
+on:
+  schedule:
+    # 每周一 03:00 UTC（北京时间 11:00）
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+  checks: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Check upstream versions
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          current_ts3=$(sed -nE 's/^ARG TS3_VERSION=(.*)$/\1/p' Dockerfile | head -n1)
+          current_debian=$(sed -nE 's/^ARG DEBIAN_DIGEST=(.*)$/\1/p' Dockerfile | head -n1)
+
+          latest_ts3=$(curl -fsSL --retry 3 -A 'Mozilla/5.0' https://teamspeak.com/en/downloads/ \
+            | grep -oE 'teamspeak3-server_linux_amd64-[0-9]+\.[0-9]+\.[0-9]+\.tar\.bz2' \
+            | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+)\.tar\.bz2/\1/' \
+            | sort -Vu | tail -n1) || true
+
+          if ! printf '%s' "${latest_ts3}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Failed to detect latest TeamSpeak 3 server version: ${latest_ts3}" >&2
+            exit 1
+          fi
+
+          latest_debian=$(docker buildx imagetools inspect debian:bookworm-slim \
+            --format '{{range .Manifest.Manifests}}{{if and (eq .Platform.OS "linux") (eq .Platform.Architecture "amd64")}}{{.Digest}}{{end}}{{end}}') || true
+
+          if ! printf '%s' "${latest_debian}" | grep -qE '^sha256:[0-9a-f]{64}$'; then
+            echo "Failed to detect latest Debian bookworm-slim amd64 digest: ${latest_debian}" >&2
+            exit 1
+          fi
+
+          echo "TS3: current=${current_ts3} latest=${latest_ts3}"
+          echo "Debian: current=${current_debian} latest=${latest_debian}"
+
+          changed=false
+          message=""
+
+          if [ "${latest_ts3}" != "${current_ts3}" ] && [ "$(printf '%s\n%s\n' "${current_ts3}" "${latest_ts3}" | sort -V | tail -n1)" = "${latest_ts3}" ]; then
+            url="https://files.teamspeak-services.com/releases/server/${latest_ts3}/teamspeak3-server_linux_amd64-${latest_ts3}.tar.bz2"
+            if ! latest_sha=$(curl -fsSL --retry 3 "${url}" | sha256sum | awk '{print $1}'); then
+              echo "Failed to download ${url}" >&2
+              exit 1
+            fi
+            if ! printf '%s' "${latest_sha}" | grep -qE '^[0-9a-f]{64}$'; then
+              echo "Invalid SHA256 for ${url}: ${latest_sha}" >&2
+              exit 1
+            fi
+            sed -i -E "s/^ARG TS3_VERSION=.*/ARG TS3_VERSION=${latest_ts3}/" Dockerfile
+            sed -i -E "s/^ARG TS3_SHA256=.*/ARG TS3_SHA256=${latest_sha}/" Dockerfile
+            changed=true
+            message="TS3 ${latest_ts3}"
+          fi
+
+          if [ "${latest_debian}" != "${current_debian}" ]; then
+            sed -i -E "s/^ARG DEBIAN_DIGEST=.*/ARG DEBIAN_DIGEST=${latest_debian}/" Dockerfile
+            changed=true
+            if [ -n "${message}" ]; then
+              message="${message} + Debian base image"
+            else
+              message="Debian base image"
+            fi
+          fi
+
+          echo "changed=${changed}" >> "$GITHUB_OUTPUT"
+          echo "message=${message}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Dockerfile
+          git commit -m "chore: update upstream ${{ steps.check.outputs.message }}"
+          git push origin HEAD:main
+
+      - name: Trigger build
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          gh workflow run build.yml --ref main --repo "${GITHUB_REPOSITORY}"
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow=build.yml --branch=main --event=workflow_dispatch --limit=20 \
+              --json databaseId,headSha \
+              --jq ".[] | select(.headSha == \"${sha}\") | .databaseId" | head -n1 || true)
+            if [ -n "${run_id}" ]; then
+              break
+            fi
+            sleep 5
+          done
+          if [ -z "${run_id}" ]; then
+            echo "Build workflow run not found for ${sha}" >&2
+            exit 1
+          fi
+          echo "Watching build run ${run_id}"
+          gh run watch "${run_id}" --repo "${GITHUB_REPOSITORY}" --exit-status

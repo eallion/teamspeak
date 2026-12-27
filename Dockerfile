@@ -1,4 +1,7 @@
-FROM debian:bookworm-slim AS fetch
+# Debian bookworm-slim linux/amd64 manifest digest; updated weekly by .github/workflows/upstream.yml
+ARG DEBIAN_DIGEST=sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b
+
+FROM debian:bookworm-slim@${DEBIAN_DIGEST} AS fetch
 
 ARG TS3_VERSION=3.13.9
 ARG TS3_SHA256=35049b080d23b001d32079eff0be1404f2d9784fbc7457887422ec134c095d5a
@@ -18,7 +21,7 @@ RUN curl -fsSL -o /tmp/ts3.tar.bz2 \
       libts3db_mariadb.so libts3db_postgresql.so \
       ts3server_startscript.sh ts3server_minimal_runscript.sh
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@${DEBIAN_DIGEST}
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends busybox-static ca-certificates libstdc++6 \

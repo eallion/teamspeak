@@ -250,7 +250,9 @@ docker build -t eallion/teamspeak:latest .
 docker compose up -d
 ```
 
-Dockerfile 里固定了 TS3 服务端版本和 SHA256（`ARG TS3_VERSION`、`ARG TS3_SHA256`），升级时同时改这两个值。
+Dockerfile 里固定了 TS3 服务端版本和 SHA256（`ARG TS3_VERSION`、`ARG TS3_SHA256`），以及 Debian 基础镜像的 amd64 digest（`ARG DEBIAN_DIGEST`）。
+
+`.github/workflows/upstream.yml` 每周一 03:00 UTC（北京时间 11:00）自动检查 TS3 官方稳定版和 `debian:bookworm-slim` 是否有更新；有更新时会自动更新 Dockerfile、提交到 `main` 并触发 `build.yml` 重新构建推送镜像。也可以在 Actions 里手动运行 `upstream` 工作流。
 
 ## 页面与性能
 
